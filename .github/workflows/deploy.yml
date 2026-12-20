@@ -34,7 +34,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       prefix: ${{ steps.meta.outputs.prefix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -114,7 +114,7 @@ jobs:
     environment:
       name: database-recovery-${{ inputs.target || (github.ref_name == 'develop' && 'qa') || (github.ref_name == 'release' && 'staging') || (github.ref_name == 'main' && 'production') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require recorded backup and restore-test evidence
         env:
           BACKUP_REFERENCE: ${{ vars.DB_BACKUP_VERIFICATION_REFERENCE }}

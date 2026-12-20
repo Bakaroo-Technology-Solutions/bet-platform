@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare remote Docker host credentials
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
