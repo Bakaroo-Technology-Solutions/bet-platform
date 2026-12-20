@@ -1,0 +1,32 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Java / Maven
+target/
+.m2/
+*.class
+.idea/
+*.iml
+
+# Node
+node_modules/
+dist/
+.vite/
+npm-debug.log*
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+.pub-cache/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/

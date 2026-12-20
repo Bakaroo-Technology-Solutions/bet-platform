@@ -1,0 +1,84 @@
+name: Deploy environment
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      image_prefix:
+        required: true
+        type: string
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare remote Docker host credentials
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/id_deploy"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_deploy" "$HOME/.ssh/known_hosts"
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
+      - name: Stage deployment bundle and environment secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          MYSQL_URL: ${{ secrets.MYSQL_URL }}
+          MYSQL_USER: ${{ secrets.MYSQL_USER }}
+          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
+          AUTH_JWT_SECRET_BASE64: ${{ secrets.AUTH_JWT_SECRET_BASE64 }}
+          AUTH_MFA_ENCRYPTION_KEY_BASE64: ${{ secrets.AUTH_MFA_ENCRYPTION_KEY_BASE64 }}
+          AUTH_PII_ENCRYPTION_KEY_BASE64: ${{ secrets.AUTH_PII_ENCRYPTION_KEY_BASE64 }}
+          AUTH_PII_LOOKUP_KEY_BASE64: ${{ secrets.AUTH_PII_LOOKUP_KEY_BASE64 }}
+          MOCK_PAYMENT_WEBHOOK_SECRET: ${{ secrets.MOCK_PAYMENT_WEBHOOK_SECRET }}
+          IMAGE_PREFIX: ${{ inputs.image_prefix }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          keys = [
+              'MYSQL_URL', 'MYSQL_USER', 'MYSQL_PASSWORD',
+              'AUTH_JWT_SECRET_BASE64', 'AUTH_MFA_ENCRYPTION_KEY_BASE64',
+              'AUTH_PII_ENCRYPTION_KEY_BASE64', 'AUTH_PII_LOOKUP_KEY_BASE64',
+              'MOCK_PAYMENT_WEBHOOK_SECRET', 'IMAGE_PREFIX', 'IMAGE_TAG',
+          ]
+          lines = []
+          for key in keys:
+              value = os.environ.get(key, '')
+              if not value or '\n' in value or '\r' in value:
+                  raise SystemExit(f'Required deployment value missing or multiline: {key}')
+              escaped = value.replace('\\', '\\\\').replace("'", "\\'")
+              lines.append(f"{key}='{escaped}'")
+          path = Path('deployment.env')
+          path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          path.chmod(0o600)
+          PY
+          scp -i "$HOME/.ssh/id_deploy" infrastructure/docker-compose.deploy.yml "$DEPLOY_USER@$DEPLOY_HOST:/opt/sunset-bet/compose.yml"
+          ssh -i "$HOME/.ssh/id_deploy" "$DEPLOY_USER@$DEPLOY_HOST" 'umask 077; cat > /opt/sunset-bet/deployment.env' < deployment.env
+          rm -f deployment.env
+      - name: Deploy approved image digest tag
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i "$HOME/.ssh/id_deploy" "$DEPLOY_USER@$DEPLOY_HOST" \
+            'set -eu; chmod 600 /opt/sunset-bet/deployment.env; docker compose --env-file /opt/sunset-bet/deployment.env -f /opt/sunset-bet/compose.yml pull; docker compose --env-file /opt/sunset-bet/deployment.env -f /opt/sunset-bet/compose.yml up -d --remove-orphans'
+      - name: Wait for backend and run smoke check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i "$HOME/.ssh/id_deploy" "$DEPLOY_USER@$DEPLOY_HOST" \
+            'set -eu; for attempt in $(seq 1 30); do if curl --fail --silent http://127.0.0.1:18080/api/v1/status >/dev/null && curl --fail --silent http://127.0.0.1:8081/ >/dev/null && curl --fail --silent http://127.0.0.1:8082/ >/dev/null; then exit 0; fi; sleep 5; done; exit 1'
+

@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: bet-backend
+  messages:
+    basename: messages
+    encoding: UTF-8
+    fallback-to-system-locale: false
+  datasource:
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3306/sunsetbet?characterEncoding=utf8&connectionCollation=utf8mb4_0900_ai_ci}
+    username: ${MYSQL_USER:sunsetbet}
+    password: ${MYSQL_PASSWORD:local-only-change-me}
+    hikari:
+      connection-init-sql: "SET time_zone = '+00:00'"
+  flyway:
+    enabled: true
+  jackson:
+    time-zone: UTC
+  mvc:
+    problemdetails:
+      enabled: true
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:25}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${SMTP_STARTTLS_REQUIRED:true}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX, UTC} %-5level [%X{correlationId:-}] %logger{36} - %msg %kvp%n"
+app:
+  market-code: ${APP_MARKET_CODE:ET}
+  default-currency: ${APP_DEFAULT_CURRENCY:ETB}
+  display-time-zone: ${APP_DISPLAY_TIME_ZONE:Africa/Addis_Ababa}
+  real-money-enabled: false
+  payments:
+    live-enabled: ${PAYMENTS_LIVE_ENABLED:false}
+    mock-webhook-secret: ${MOCK_PAYMENT_WEBHOOK_SECRET:local-mock-payment-secret}
+  security:
+    jwt-secret-base64: ${AUTH_JWT_SECRET_BASE64:}
+    mfa-encryption-key-base64: ${AUTH_MFA_ENCRYPTION_KEY_BASE64:}
+    pii-encryption-key-base64: ${AUTH_PII_ENCRYPTION_KEY_BASE64:}
+    pii-lookup-key-base64: ${AUTH_PII_LOOKUP_KEY_BASE64:}
+    access-token-ttl: PT5M
+    refresh-token-ttl: P14D
+    password-reset-base-url: ${PASSWORD_RESET_BASE_URL:https://player.sunsetbet.example/reset-password}
+    minimum-password-length: 12
+  customer:
+    terms-version: ${CUSTOMER_TERMS_VERSION:v1}
+    privacy-version: ${CUSTOMER_PRIVACY_VERSION:v1}
+  finance:
+    reconciliation-cron: "${FINANCE_RECONCILIATION_CRON:0 10 2 * * *}"
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

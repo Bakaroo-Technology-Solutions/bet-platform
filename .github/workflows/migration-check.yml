@@ -1,0 +1,17 @@
+name: Migration policy check
+on:
+  workflow_call:
+    outputs:
+      destructive:
+        value: ${{ jobs.check.outputs.destructive }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      destructive: ${{ steps.migrations.outputs.destructive }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: migrations
+        run: python scripts/ci/check-migrations.py

@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+set -eu
+git diff --cached --check
+
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+if printf '%s\n' "$staged" | grep -Eiq '(^|/)(\.env($|\.)|id_rsa$|credentials\.json$)'; then
+  echo 'Refusing to commit a likely secret/configuration file.' >&2
+  exit 1
+fi
+
+bad_migration="$(printf '%s\n' "$staged" | grep -E 'bet-backend/src/main/resources/db/migration/V[0-9]+__[^/]+\.sql$' | grep -Ev '/V[0-9]+__[a-z0-9]+(_[a-z0-9]+)*\.sql$' || true)"
+if [ -n "$bad_migration" ]; then
+  echo 'Flyway migrations must use V<version>__lower_snake_case.sql names:' >&2
+  printf '%s\n' "$bad_migration" >&2
+  exit 1
+fi

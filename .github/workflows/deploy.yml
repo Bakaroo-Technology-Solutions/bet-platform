@@ -1,0 +1,164 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [develop, release, main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to deploy from its approved branch
+        type: choice
+        options: [qa, staging, production]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-images:
+    if: >-
+      (github.event_name == 'push' && contains(fromJSON('["develop","release","main"]'), github.ref_name)) ||
+      (github.event_name == 'workflow_dispatch' &&
+       ((inputs.target == 'qa' && github.ref_name == 'develop') ||
+        (inputs.target == 'staging' && github.ref_name == 'release') ||
+        (inputs.target == 'production' && github.ref_name == 'main')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prefix: ${{ steps.meta.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Run backend tests and database migration integration tests
+        run: mvn -B verify
+        working-directory: bet-backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run Admin and player web validation and browser tests
+        run: |
+          for app in bet-admin bet-web; do
+            (cd "$app" && npm ci && npm run lint && npm run build && npx playwright install --with-deps chromium && npm run test:e2e)
+          done
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Run Flutter analysis and tests
+        working-directory: bet-player
+        run: flutter pub get && flutter analyze --fatal-infos && flutter test && flutter build apk --debug
+      - name: Scan source and dependency manifests for high and critical findings
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - id: meta
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ghcr.io/${owner}/sunset-bet" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish backend, admin and player web images
+        env:
+          IMAGE_PREFIX: ${{ steps.meta.outputs.prefix }}
+          IMAGE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker buildx build --push --tag "$IMAGE_PREFIX-backend:$IMAGE_TAG" --file infrastructure/Dockerfile.backend .
+          docker buildx build --push --tag "$IMAGE_PREFIX-admin:$IMAGE_TAG" --file bet-admin/Dockerfile .
+          docker buildx build --push --tag "$IMAGE_PREFIX-web:$IMAGE_TAG" --file bet-web/Dockerfile .
+      - name: Scan published backend image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.meta.outputs.prefix }}-backend:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Scan published Admin image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.meta.outputs.prefix }}-admin:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Scan published player web image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.meta.outputs.prefix }}-web:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+  database-recovery-approval:
+    needs: [publish-images, migration-policy]
+    if: needs.publish-images.result == 'success' && needs.migration-policy.outputs.destructive == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: database-recovery-${{ inputs.target || (github.ref_name == 'develop' && 'qa') || (github.ref_name == 'release' && 'staging') || (github.ref_name == 'main' && 'production') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require recorded backup and restore-test evidence
+        env:
+          BACKUP_REFERENCE: ${{ vars.DB_BACKUP_VERIFICATION_REFERENCE }}
+          RECOVERY_REFERENCE: ${{ vars.DB_RECOVERY_TEST_REFERENCE }}
+        run: bash scripts/ci/require-recovery-evidence.sh
+
+  migration-policy:
+    uses: ./.github/workflows/migration-check.yml
+
+  deploy-qa:
+    needs: [publish-images, migration-policy, database-recovery-approval]
+    if: >-
+      needs.publish-images.result == 'success' && needs.migration-policy.outputs.destructive != '' &&
+      (needs.database-recovery-approval.result == 'success' || needs.database-recovery-approval.result == 'skipped') &&
+      ((github.event_name == 'push' && github.ref_name == 'develop') ||
+       (github.event_name == 'workflow_dispatch' && inputs.target == 'qa'))
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: qa
+      image_tag: ${{ needs.publish-images.outputs.tag }}
+      image_prefix: ${{ needs.publish-images.outputs.prefix }}
+
+  deploy-staging:
+    needs: [publish-images, migration-policy, database-recovery-approval]
+    if: >-
+      needs.publish-images.result == 'success' && needs.migration-policy.outputs.destructive != '' &&
+      (needs.database-recovery-approval.result == 'success' || needs.database-recovery-approval.result == 'skipped') &&
+      ((github.event_name == 'push' && github.ref_name == 'release') ||
+       (github.event_name == 'workflow_dispatch' && inputs.target == 'staging'))
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: staging
+      image_tag: ${{ needs.publish-images.outputs.tag }}
+      image_prefix: ${{ needs.publish-images.outputs.prefix }}
+
+  deploy-production:
+    needs: [publish-images, migration-policy, database-recovery-approval]
+    if: >-
+      needs.publish-images.result == 'success' && needs.migration-policy.outputs.destructive != '' &&
+      (needs.database-recovery-approval.result == 'success' || needs.database-recovery-approval.result == 'skipped') &&
+      github.event_name == 'workflow_dispatch' && inputs.target == 'production' && github.ref_name == 'main'
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: production
+      image_tag: ${{ needs.publish-images.outputs.tag }}
+      image_prefix: ${{ needs.publish-images.outputs.prefix }}
+
